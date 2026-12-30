@@ -1,0 +1,38 @@
+name: Join the setup
+run-name: Join the parts of ${{ inputs.tag }}
+# The setup comes as parts setup-01.bin, setup-02.bin ... in a draft release. This puts them together again,
+# checks the SHA-256, attaches VERIQ-Setup.exe to the same release and only then removes the parts.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of the release
+        required: true
+        default: v17
+      sha256:
+        description: SHA-256 of the whole setup
+        required: true
+        default: fb59e4eb60ac466b3d00c96d54bc325300798e9794ecd9c35adef29fac1bbce7
+permissions:
+  contents: write
+jobs:
+  join:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+      SUM: ${{ inputs.sha256 }}
+    steps:
+      - name: Join, check, attach, remove the parts
+        run: |
+          set -euo pipefail
+          mkdir parts
+          gh release download "$TAG" --pattern 'setup-*.bin' --dir parts
+          ls -l parts
+          cat parts/setup-*.bin > VERIQ-Setup.exe
+          echo "$SUM  VERIQ-Setup.exe" | sha256sum --check --strict
+          gh release upload "$TAG" VERIQ-Setup.exe --clobber
+          for part in parts/setup-*.bin; do gh release delete-asset "$TAG" "$(basename "$part")" --yes; done
+          gh release view "$TAG" --json isDraft,assets --jq '.isDraft, (.assets[] | "\(.name) \(.size)")'
