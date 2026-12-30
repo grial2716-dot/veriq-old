@@ -13,11 +13,19 @@ on:
         description: SHA-256 of the whole setup
         required: true
         default: fb59e4eb60ac466b3d00c96d54bc325300798e9794ecd9c35adef29fac1bbce7
+      computer:
+        description: Kind of computer (when one kind has a long queue, take the other)
+        type: choice
+        default: windows-latest
+        options: [ubuntu-latest, windows-latest]
 permissions:
   contents: write
+defaults:
+  run:
+    shell: bash
 jobs:
   join:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.computer }}
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
