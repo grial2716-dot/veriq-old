@@ -1,0 +1,103 @@
+name: Try the setup
+run-name: Try the setup on a fresh PC
+# Does what somebody new does, on a PC that never saw VERIQ: takes the setup from the website, looks at it with Microsoft's
+# virus scanner, installs it, opens it, makes a real clip, installs it once more on top and removes it again.
+# No account is made. The pictures and words of the test go to the branch try-<computer>.
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+defaults:
+  run:
+    shell: pwsh
+jobs:
+  try:
+    strategy:
+      fail-fast: false
+      matrix:
+        computer: [windows-2025, windows-2022, windows-11-arm]
+    runs-on: ${{ matrix.computer }}
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NAME: ${{ matrix.computer }}
+    steps:
+      - name: Try it
+        run: |
+          $ErrorActionPreference = 'Continue'; $ProgressPreference = 'SilentlyContinue'
+          $out = "$env:RUNNER_TEMP\out"; New-Item -ItemType Directory -Force $out | Out-Null
+          function Say($what, $yes, $more = '') { $l = "$(if ($yes) {'ok  '} else {'BAD '}) $what  $more"; Write-Host $l; Add-Content "$out\result.txt" $l -Encoding utf8 }
+          function Shot($name) {
+            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $p = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g = [System.Drawing.Graphics]::FromImage($p); $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); $p.Save("$out\$name.png"); $g.Dispose(); $p.Dispose()
+          }
+          $w = Get-CimInstance Win32_OperatingSystem; Say 'this PC' $true "$($w.Caption) $($w.Version), $($env:PROCESSOR_ARCHITECTURE), $([Math]::Round($w.TotalVisibleMemorySize / 1MB)) GB"
+          # 1. the website and its button
+          $page = (Invoke-WebRequest 'https://veriqclipz.pages.dev/' -UseBasicParsing).Content
+          $link = [regex]::Match($page, 'https://github\.com[^"]*VERIQ-Setup\.exe').Value; $sum = [regex]::Match($page, '\b[0-9a-f]{64}\b').Value
+          $setup = "$env:RUNNER_TEMP\VERIQ-Setup.exe"; $t = Get-Date; curl.exe -s -L --retry 3 -o $setup $link
+          Say 'the setup from the button is the one the page describes' ((Get-FileHash $setup).Hash.ToLower() -eq $sum) "$((Get-Item $setup).Length) bytes in $([int]((Get-Date) - $t).TotalSeconds) s"
+          # 2. Microsoft's virus scanner, with the newest list
+          $mp = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+          if (Test-Path $mp) {
+            & $mp -SignatureUpdate | Out-Null
+            $said = (& $mp -Scan -ScanType 3 -File $setup -DisableRemediation) -join ' '; $code = $LASTEXITCODE
+            Say 'Microsoft Defender finds nothing in the setup' ($code -eq 0 -and $said -match 'no threats') "code $code. $said"
+          } else { Say 'no Defender here, so not scanned' $true }
+          # 3. install and open it, as somebody would
+          $t = Get-Date; $p = Start-Process $setup '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$out\install.txt" -PassThru -Wait
+          $app = "$env:LOCALAPPDATA\Programs\VERIQ"; $lnk = "$([Environment]::GetFolderPath('Desktop'))\VERIQ.lnk"
+          Say 'it installs' ($p.ExitCode -eq 0 -and (Test-Path "$app\app\app.pyw")) "code $($p.ExitCode), $([int]((Get-Date) - $t).TotalSeconds) s"
+          Say 'the icon is on the desktop' (Test-Path $lnk)
+          Start-Process $lnk; $win = $null
+          foreach ($n in 1..60) { Start-Sleep 1; $win = Get-Process pythonw, msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -match 'VERIQ' } | Select-Object -First 1; if ($win) { break } }
+          Say 'its window opens' ([bool]$win) "after $n s, $($win.ProcessName) `"$($win.MainWindowTitle)`""; Start-Sleep 12; Shot 'window'
+          Get-Process pythonw -ErrorAction SilentlyContinue | Select-Object Id, MainWindowTitle, Responding | Out-String | Add-Content "$out\more.txt"
+          if ($win) { $win.CloseMainWindow() | Out-Null; Start-Sleep 8 }; Shot 'after_closing'
+          Say 'it closes' (-not (Get-Process pythonw -ErrorAction SilentlyContinue)); Get-Process pythonw -ErrorAction SilentlyContinue | Stop-Process -Force
+          # 4. a real clip with the installed program. The video: a moving picture and a computer voice
+          Set-Content "$env:RUNNER_TEMP\voice.ps1" -Encoding utf8 -Value @'
+          Add-Type -AssemblyName System.Speech; $v = New-Object System.Speech.Synthesis.SpeechSynthesizer; $v.SetOutputToWaveFile($args[0])
+          $v.Speak('Welcome back to the stream everybody. Today we try the hardest level of the whole game. I have never made it past the last bridge. Okay, here we go.')
+          $v.Volume = 100; $v.Rate = 2; $v.Speak('Wait. Wait! No way, did you see that? I made the jump! I actually made the jump! That is the best run I ever had in my life!')
+          $v.Rate = 0; $v.Speak('Oh my goodness. My hands are shaking. Let us take a short break and then we go for the next one.'); $v.Dispose()
+          '@
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\voice.ps1" "$env:RUNNER_TEMP\voice.wav"
+          $video = "$env:RUNNER_TEMP\my first stream.mp4"
+          & "$app\python\ffmpeg.exe" -v error -y -f lavfi -i 'testsrc2=size=1920x1080:rate=30' -i "$env:RUNNER_TEMP\voice.wav" -shortest -c:v libx264 -preset veryfast -pix_fmt yuv420p -c:a aac $video
+          Say 'a video to try with' (Test-Path $video) "$([Math]::Round((Get-Item $video -ErrorAction SilentlyContinue).Length / 1MB, 1)) MB"
+          Set-Content "$env:RUNNER_TEMP\clip.py" -Encoding utf8 -Value @'
+          import sys, time
+          from pathlib import Path
+          import core, autopilot, looks
+          core.setup() if hasattr(core, "setup") else None
+          (core.HOME / "Videos/Clips").mkdir(parents=True, exist_ok=True)
+          chosen = looks.clean(autopilot.usual_looks()); chosen["video"].update(style="auto", gameplay="none")
+          begin, last = time.time(), [""]
+          def log(text):
+              short = "".join(c for c in str(text) if not c.isdigit())
+              if short != last[0]: print(f"{time.time() - begin:5.0f}s {text}", flush=True)
+              last[0] = short
+          made = core.make_clips(Path(sys.argv[1]), core.OWN, 59, 1, log, look="auto", looks=chosen, rankings=False)
+          for path in made: print("MADE", Path(path).with_suffix(".mp4"), flush=True)
+          '@
+          $env:PYTHONUTF8 = '1'; $t = Get-Date; & "$app\python\python.exe" -B "$env:RUNNER_TEMP\clip.py" $video *>&1 | ForEach-Object { "$_" } | Tee-Object "$out\clip.txt"
+          $clip = Select-String -Path "$out\clip.txt" -Pattern '^MADE (.+)$' | Select-Object -First 1 | ForEach-Object { $_.Matches[0].Groups[1].Value }
+          $facts = if ($clip) { (& "$app\python\ffprobe.exe" -v error -show_entries 'stream=codec_name,width,height,duration' -of csv=p=0 $clip) -join ' | ' }
+          Say 'it makes a finished clip' ([bool]$clip -and "$facts" -match '1080,1920') "$facts, $([int]((Get-Date) - $t).TotalSeconds) s with getting the caption tool"
+          if ($clip) { foreach ($s in 4, 14) { & "$app\python\ffmpeg.exe" -v error -y -ss $s -i $clip -frames:v 1 -vf 'scale=480:-1' "$out\clip_$s.png" } }
+          # 5. a newer setup over it, then away with it
+          $p = Start-Process $setup '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru -Wait
+          & "$app\python\python.exe" -B -c "import core, desk, news; print('version', news.VERSION)" *>&1 | ForEach-Object { "$_" } | Tee-Object "$out\again.txt"
+          Say 'installed once more on top, it still works' ($p.ExitCode -eq 0 -and (Get-Content "$out\again.txt" -Raw) -match 'version \d+') (Get-Content "$out\again.txt" -Raw).Trim()
+          $gone = Get-ChildItem $app -Filter 'unins*.exe' | Select-Object -First 1; Start-Process $gone.FullName '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait; Start-Sleep 15
+          Say 'removed: the program and its icon are gone' (-not (Test-Path "$app\app") -and -not (Test-Path $lnk))
+          Say 'removed: the clips stay' ([bool]$clip -and (Test-Path $clip))
+          $(if (Select-String -Path "$out\result.txt" -Pattern '^BAD' -Quiet) { 'NOT GOOD' } else { 'ALL GOOD' }) | Tee-Object -FilePath "$out\end.txt"
+      - name: Keep the pictures and words
+        if: always()
+        run: |
+          Set-Location "$env:RUNNER_TEMP\out"; git init -q -b "try-$env:NAME"; git add -A
+          git -c user.name=try -c user.email=try@users.noreply.github.com commit -q -m "Try the setup on $env:NAME"
+          git push -q -f "https://x-access-token:$env:GH_TOKEN@github.com/$env:GITHUB_REPOSITORY" "try-$env:NAME"
