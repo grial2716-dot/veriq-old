@@ -1,0 +1,12 @@
+ok   this PC  Microsoft Windows Server 2022 Datacenter 10.0.20348, AMD64, 16 GB
+ok   the setup from the button is the one the page describes  223758340 bytes in 3 s
+ok   Microsoft Defender finds nothing in the setup  code 0. Scan starting... Scan finished. Scanning D:\a\_temp\VERIQ-Setup.exe found no threats.
+ok   it installs  code 0, 44 s
+ok   the icon is on the desktop  
+ok   its window opens  after 5 s, pythonw "VERIQ"
+ok   it closes  
+ok   a video to try with  19.2 MB
+ok   it makes a finished clip  h264,1080,1920,27.300000 | aac,27.300000, 41 s with getting the caption tool
+ok   installed once more on top, it still works  version 17
+ok   removed: the program and its icon are gone  
+ok   removed: the clips stay  

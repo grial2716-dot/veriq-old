@@ -1,0 +1,6 @@
+
+  Id MainWindowTitle Responding
+  -- --------------- ----------
+2936 VERIQ                 True
+
+
