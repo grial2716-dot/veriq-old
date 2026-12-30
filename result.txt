@@ -1,0 +1,12 @@
+ok   this PC  Microsoft Windows 11 Enterprise 10.0.26200, ARM64, 16 GB
+ok   the setup from the button is the one the page describes  223758340 bytes in 5 s
+ok   Microsoft Defender finds nothing in the setup  code 0. Scan starting... Scan finished. Scanning D:\a\_temp\VERIQ-Setup.exe found no threats.
+ok   it installs  code 0, 50 s
+ok   the icon is on the desktop  
+ok   its window opens  after 19 s, pythonw "VERIQ"
+ok   it closes  
+ok   a video to try with  19.2 MB
+ok   it makes a finished clip  h264,1080,1920,26.800000 | aac,26.800000, 106 s with getting the caption tool
+ok   installed once more on top, it still works  version 17
+ok   removed: the program and its icon are gone  
+ok   removed: the clips stay  
