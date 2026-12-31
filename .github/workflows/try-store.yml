@@ -83,9 +83,8 @@ jobs:
           '@
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\voice.ps1" "$env:RUNNER_TEMP\voice.wav"
           $video = "$env:RUNNER_TEMP\my first stream.mp4"
-          & "$place\python\ffmpeg.exe" -v error -y -f lavfi -i 'testsrc2=size=1920x1080:rate=30' -i "$env:RUNNER_TEMP\voice.wav" -shortest -c:v libx264 -preset veryfast -pix_fmt yuv420p -c:a aac $video
           Set-Content "$env:RUNNER_TEMP\inside.py" -Encoding utf8 -Value @'
-          import sys, time, traceback
+          import subprocess, sys, time, traceback
           from pathlib import Path
           out = open(sys.argv[2], "w", encoding="utf-8", buffering=1)
           say = lambda *w: print(*w, file=out, flush=True)
@@ -103,7 +102,15 @@ jobs:
                   if short != last[0]: say(f"{time.time() - begin:5.0f}s {text}")
                   last[0] = short
               if sys.argv[3] == "on":
-                  for path in core.make_clips(Path(sys.argv[1]), core.OWN, 59, 1, log, look="auto", looks=chosen, rankings=False): say("MADE", Path(path).with_suffix(".mp4"))
+                  tool = Path(sys.executable).parent
+                  def run(*words): return subprocess.run([str(w) for w in words], capture_output=True, text=True).stdout.strip().replace("\n", " | ")
+                  run(tool / "ffmpeg.exe", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30", "-i", Path(sys.argv[1]).with_name("voice.wav"), "-shortest",
+                      "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", sys.argv[1])
+                  say("VIDEO", Path(sys.argv[1]).stat().st_size)
+                  for path in core.make_clips(Path(sys.argv[1]), core.OWN, 59, 1, log, look="auto", looks=chosen, rankings=False):
+                      clip = Path(path).with_suffix(".mp4"); say("MADE", clip)
+                      say("FACTS", run(tool / "ffprobe.exe", "-v", "error", "-show_entries", "stream=codec_name,width,height,duration", "-of", "csv=p=0", clip))
+                      for s in (4, 14): run(tool / "ffmpeg.exe", "-v", "error", "-y", "-ss", s, "-i", clip, "-frames:v", "1", "-vf", "scale=480:-1", Path(sys.argv[2]).with_name(f"clip_{s}.png"))
           except BaseException:
               say(traceback.format_exc())
           say("END")
@@ -117,9 +124,8 @@ jobs:
           $t = Get-Date; Inside "$out\inside.txt" 'on' 600; $said = Get-Content "$out\inside.txt" -Raw -ErrorAction SilentlyContinue
           Say '"Start with Windows" is off at first' ($said -match 'BOOT first False'); Say 'it can be switched on, and Windows knows it' ($said -match 'BOOT on True' -and (Known) -eq 2) "state $(Known)"
           $clip = [regex]::Match("$said", '(?m)^MADE (.+?)\r?$').Groups[1].Value
-          $facts = if ($clip) { (& "$place\python\ffprobe.exe" -v error -show_entries 'stream=codec_name,width,height,duration' -of csv=p=0 $clip) -join ' | ' }
+          $facts = [regex]::Match("$said", '(?m)^FACTS (.+?)\r?$').Groups[1].Value
           Say 'it makes a finished clip' ([bool]$clip -and "$facts" -match '1080,1920') "$facts, $([int]((Get-Date) - $t).TotalSeconds) s with getting the caption tool"
-          if ($clip) { foreach ($s in 4, 14) { & "$place\python\ffmpeg.exe" -v error -y -ss $s -i $clip -frames:v 1 -vf 'scale=480:-1' "$out\clip_$s.png" } }
           # what Windows does after the next start of the PC
           Invoke-CommandInDesktopPackage -PackageFamilyName $family -AppId VERIQ -Command "$place\VERIQ Autopilot.exe"; $win = Window 60
           Say 'started by Windows it opens for the autopilot' ([bool](Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" | Where-Object { $_.CommandLine -match '--autopilot' })); Start-Sleep 5; Shot 'autopilot'
