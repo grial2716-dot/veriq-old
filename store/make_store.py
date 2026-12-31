@@ -223,7 +223,7 @@ def main():
     compile((box / "app/app.pyw").read_text(encoding="utf-8"), "app.pyw", "exec")
 
     for name in ("VERIQ", "VERIQ Autopilot"):
-        run(NET / "csc.exe", "/nologo", "/target:winexe", "/platform:x64", "/optimize+", f"/out:{box / (name + '.exe')}", f"/win32icon:{veriq / 'app/icon.ico'}",
+        run(NET / "csc.exe", "/nologo", "/target:winexe", "/platform:x64", "/optimize+", f"/out:{box / (name + '.exe')}", f"/win32icon:{veriq / 'app/icon.ico'}", f"/win32manifest:{HERE / 'Start.manifest'}",
             f"/r:{META / 'Windows.ApplicationModel.winmd'}", f"/r:{META / 'Windows.Foundation.winmd'}", f"/r:{NET / 'System.Runtime.dll'}", HERE / "Start.cs")
     pictures(box / "Assets")
     (box / "AppxManifest.xml").write_text(MANIFEST.format(version=version, **{k: escape(str(who[k]), {'"': "&quot;"}) for k in ("name", "publisher", "maker", "shown")}), encoding="utf-8")
