@@ -1,0 +1,161 @@
+name: Try the Store version
+run-name: Try the Store version on fresh PCs
+# Makes the package for the Microsoft Store out of the setup from the website, signs it with a throw-away certificate that only these
+# throw-away PCs trust, installs it there, opens it, makes a clip, tries "Start with Windows" and removes it again. No account is made.
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/try-store.yml', 'store/**']
+permissions:
+  contents: write
+defaults:
+  run:
+    shell: powershell
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and sign
+        run: |
+          $ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; $env:PYTHONUTF8 = '1'
+          $page = (Invoke-WebRequest 'https://veriqclipz.pages.dev/' -UseBasicParsing).Content
+          $setup = "$env:RUNNER_TEMP\setup.exe"; curl.exe -s -L --retry 3 -o $setup ([regex]::Match($page, 'https://github\.com[^"]*VERIQ-Setup\.exe').Value)
+          Start-Process $setup '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
+          $kit = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.0.*\x64\makeappx.exe" | Sort-Object FullName | Select-Object -Last 1 | ForEach-Object DirectoryName
+          $app = "$env:LOCALAPPDATA\Programs\VERIQ"
+          & "$app\python\python.exe" -B store\make_store.py $app "$env:USERPROFILE\.clipper\ai\llama" "$env:RUNNER_TEMP\work" store\identity_test.json "--tools=$kit"
+          if ($LASTEXITCODE) { throw 'not built' }
+          New-Item -ItemType Directory -Force package | Out-Null
+          $cert = New-SelfSignedCertificate -Type Custom -Subject 'CN=VERIQ Test' -KeyUsage DigitalSignature -CertStoreLocation Cert:\CurrentUser\My -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
+          Export-Certificate -Cert $cert -FilePath package\test.cer | Out-Null
+          & "$kit\signtool.exe" sign /fd SHA256 /sha1 $cert.Thumbprint "$env:RUNNER_TEMP\work\VERIQ.msix"
+          if ($LASTEXITCODE) { throw 'not signed' }
+          Move-Item "$env:RUNNER_TEMP\work\VERIQ.msix" package\VERIQ.msix
+      - uses: actions/upload-artifact@v4
+        with: {name: package, path: package, retention-days: 1, compression-level: 0}
+  try:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        computer: [windows-2025, windows-2022, windows-11-arm]
+    runs-on: ${{ matrix.computer }}
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NAME: ${{ matrix.computer }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: package, path: package}
+      - name: Try it
+        run: |
+          $ErrorActionPreference = 'Continue'; $ProgressPreference = 'SilentlyContinue'
+          $out = "$env:RUNNER_TEMP\out"; New-Item -ItemType Directory -Force $out | Out-Null
+          function Say($what, $yes, $more = '') { $l = "$(if ($yes) {'ok  '} else {'BAD '}) $what  $more"; Write-Host $l; Add-Content "$out\result.txt" $l -Encoding utf8 }
+          function Shot($name) {
+            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $p = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g = [System.Drawing.Graphics]::FromImage($p); $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); $p.Save("$out\$name.png"); $g.Dispose(); $p.Dispose()
+          }
+          function Window($seconds) { foreach ($n in 1..$seconds) { Start-Sleep 1; $w = Get-Process pythonw, msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -match 'VERIQ' } | Select-Object -First 1; if ($w) { return $w } } }
+          $w = Get-CimInstance Win32_OperatingSystem; Say 'this PC' $true "$($w.Caption) $($w.Version), $($env:PROCESSOR_ARCHITECTURE)"
+          # 1. install
+          Import-Certificate package\test.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
+          $t = Get-Date; try { Add-AppxPackage package\VERIQ.msix -ErrorAction Stop } catch { "$_" | Out-File "$out\install_problem.txt" -Encoding utf8 }
+          $pack = Get-AppxPackage VERIQ.Test; Say 'it installs' ([bool]$pack -and $pack.Status -eq 'Ok') "$($pack.PackageFullName), $([int]((Get-Date) - $t).TotalSeconds) s"
+          if (-not $pack) { 'NOT GOOD' | Out-File "$out\end.txt"; exit 0 }
+          $family = $pack.PackageFamilyName; $place = $pack.InstallLocation
+          # 2. open it from the Start menu, as somebody would
+          $t = Get-Date; Start-Process explorer.exe "shell:AppsFolder\$family!VERIQ"; $win = Window 90
+          Say 'its window opens' ([bool]$win) "after $([int]((Get-Date) - $t).TotalSeconds) s, $($win.ProcessName) `"$($win.MainWindowTitle)`""; Start-Sleep 12; Shot 'window'
+          $from = @(Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" | ForEach-Object ExecutablePath); Say 'it runs out of the package' ($from.Count -and -not ($from | Where-Object { $_ -notlike "$place*" })) ($from -join ' ')
+          Say 'its data lies in the folder of the user' (Test-Path "$env:USERPROFILE\.clipper") ((Get-ChildItem "$env:USERPROFILE\.clipper" -ErrorAction SilentlyContinue | ForEach-Object Name) -join ' ')
+          if ($win) { $win.CloseMainWindow() | Out-Null; Start-Sleep 8 }
+          Say 'it closes' (-not (Get-Process pythonw -ErrorAction SilentlyContinue)); Get-Process pythonw -ErrorAction SilentlyContinue | Stop-Process -Force
+          # 3. inside of the package: "Start with Windows", and a real clip
+          Set-Content "$env:RUNNER_TEMP\voice.ps1" -Encoding utf8 -Value @'
+          Add-Type -AssemblyName System.Speech; $v = New-Object System.Speech.Synthesis.SpeechSynthesizer; $v.SetOutputToWaveFile($args[0])
+          $v.Speak('Welcome back to the stream everybody. Today we try the hardest level of the whole game. I have never made it past the last bridge. Okay, here we go.')
+          $v.Volume = 100; $v.Rate = 2; $v.Speak('Wait. Wait! No way, did you see that? I made the jump! I actually made the jump! That is the best run I ever had in my life!')
+          $v.Rate = 0; $v.Speak('Oh my goodness. My hands are shaking. Let us take a short break and then we go for the next one.'); $v.Dispose()
+          '@
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\voice.ps1" "$env:RUNNER_TEMP\voice.wav"
+          $video = "$env:RUNNER_TEMP\my first stream.mp4"
+          & "$place\python\ffmpeg.exe" -v error -y -f lavfi -i 'testsrc2=size=1920x1080:rate=30' -i "$env:RUNNER_TEMP\voice.wav" -shortest -c:v libx264 -preset veryfast -pix_fmt yuv420p -c:a aac $video
+          Set-Content "$env:RUNNER_TEMP\inside.py" -Encoding utf8 -Value @'
+          import sys, time, traceback
+          from pathlib import Path
+          out = open(sys.argv[2], "w", encoding="utf-8", buffering=1)
+          say = lambda *w: print(*w, file=out, flush=True)
+          try:
+              import core, desk
+              say("BOOT first", desk.starts_with_windows())
+              desk.set_start_with_windows(True); desk._boot.update(on=None); say("BOOT on", desk.starts_with_windows())
+              if sys.argv[3] == "off": desk.set_start_with_windows(False); desk._boot.update(on=None); say("BOOT off", desk.starts_with_windows())
+              import autopilot, looks
+              (core.HOME / "Videos/Clips").mkdir(parents=True, exist_ok=True)
+              chosen = looks.clean(autopilot.usual_looks()); chosen["video"].update(style="auto", gameplay="none")
+              begin, last = time.time(), [""]
+              def log(text):
+                  short = "".join(c for c in str(text) if not c.isdigit())
+                  if short != last[0]: say(f"{time.time() - begin:5.0f}s {text}")
+                  last[0] = short
+              if sys.argv[3] == "on":
+                  for path in core.make_clips(Path(sys.argv[1]), core.OWN, 59, 1, log, look="auto", looks=chosen, rankings=False): say("MADE", Path(path).with_suffix(".mp4"))
+          except BaseException:
+              say(traceback.format_exc())
+          say("END")
+          '@
+          function Inside($file, $how, $seconds) {
+            Invoke-CommandInDesktopPackage -PackageFamilyName $family -AppId VERIQ -PreventBreakaway -Command "$place\python\python.exe" -Args "-B `"$env:RUNNER_TEMP\inside.py`" `"$video`" `"$file`" $how"
+            foreach ($n in 1..$seconds) { Start-Sleep 1; if ((Test-Path $file) -and (Get-Content $file -Raw) -match '(?m)^END') { break } }
+          }
+          $key = "HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData\$family\VeriqAutopilot"
+          function Known { (Get-ItemProperty $key -ErrorAction SilentlyContinue).State }
+          $t = Get-Date; Inside "$out\inside.txt" 'on' 600; $said = Get-Content "$out\inside.txt" -Raw -ErrorAction SilentlyContinue
+          Say '"Start with Windows" is off at first' ($said -match 'BOOT first False'); Say 'it can be switched on, and Windows knows it' ($said -match 'BOOT on True' -and (Known) -eq 2) "state $(Known)"
+          $clip = [regex]::Match("$said", '(?m)^MADE (.+?)\r?$').Groups[1].Value
+          $facts = if ($clip) { (& "$place\python\ffprobe.exe" -v error -show_entries 'stream=codec_name,width,height,duration' -of csv=p=0 $clip) -join ' | ' }
+          Say 'it makes a finished clip' ([bool]$clip -and "$facts" -match '1080,1920') "$facts, $([int]((Get-Date) - $t).TotalSeconds) s with getting the caption tool"
+          if ($clip) { foreach ($s in 4, 14) { & "$place\python\ffmpeg.exe" -v error -y -ss $s -i $clip -frames:v 1 -vf 'scale=480:-1' "$out\clip_$s.png" } }
+          # what Windows does after the next start of the PC
+          Invoke-CommandInDesktopPackage -PackageFamilyName $family -AppId VERIQ -Command "$place\VERIQ Autopilot.exe"; $win = Window 60
+          Say 'started by Windows it opens for the autopilot' ([bool](Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" | Where-Object { $_.CommandLine -match '--autopilot' })); Start-Sleep 5; Shot 'autopilot'
+          Get-Process pythonw -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3
+          Inside "$out\inside_off.txt" 'off' 60; $said = Get-Content "$out\inside_off.txt" -Raw -ErrorAction SilentlyContinue; Say 'and it can be switched off again' ($said -match 'BOOT off False' -and (Known) -ne 2) "state $(Known)"
+          Say 'the old switch in the registry was never touched' (-not (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue).StreamClipper)
+          # 4. away with it
+          Remove-AppxPackage $pack.PackageFullName; Start-Sleep 3
+          Say 'removed: it is gone' (-not (Get-AppxPackage VERIQ.Test)); Say 'removed: the clips stay' ([bool]$clip -and (Test-Path $clip))
+          $(if (Select-String -Path "$out\result.txt" -Pattern '^BAD' -Quiet) { 'NOT GOOD' } else { 'ALL GOOD' }) | Tee-Object -FilePath "$out\end.txt"
+      - name: Keep the pictures and words
+        if: always()
+        run: |
+          Set-Location "$env:RUNNER_TEMP\out"; git init -q -b "store-$env:NAME"; git add -A
+          git -c user.name=try -c user.email=try@users.noreply.github.com commit -q -m "Try the Store version on $env:NAME"
+          git push -q -f "https://x-access-token:$env:GH_TOKEN@github.com/$env:GITHUB_REPOSITORY" "store-$env:NAME"
+  check:
+    # Microsoft's own check of a package, the same that the Store runs first
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: package, path: package}
+      - name: Windows App Certification Kit
+        run: |
+          $out = "$env:RUNNER_TEMP\out"; New-Item -ItemType Directory -Force $out | Out-Null
+          Import-Certificate package\test.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
+          $kit = "${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit\appcert.exe"
+          if (Test-Path $kit) { & $kit reset | Out-Null; & $kit test -appxpackagepath "$PWD\package\VERIQ.msix" -reportoutputpath "$out\report.xml" 2>&1 | Tee-Object "$out\said.txt" } else { 'the tool is not on this PC' | Tee-Object "$out\said.txt" }
+          exit 0
+      - name: Keep the report
+        if: always()
+        run: |
+          Set-Location "$env:RUNNER_TEMP\out"; git init -q -b "store-check"; git add -A
+          git -c user.name=try -c user.email=try@users.noreply.github.com commit -q -m "Microsoft's check of the package"
+          git push -q -f "https://x-access-token:$env:GH_TOKEN@github.com/$env:GITHUB_REPOSITORY" "store-check"
