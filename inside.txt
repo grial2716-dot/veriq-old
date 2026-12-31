@@ -1,0 +1,11 @@
+BOOT first False
+BOOT on True
+VIDEO 19888759
+    6s Finding sudden loud moments...
+    6s Clip 1 of 1...
+    6s Writing captions...
+MADE C:\Users\runneradmin\Videos\Clips\myownvideo_1798679658030_1.mp4
+FACTS h264,1080,1920,27.000000 | aac,27.000000
+IN THE PACKAGE VERIQ.Test_acycdjkx2334g
+VOICE True 2.6 seconds
+END
