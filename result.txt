@@ -1,0 +1,16 @@
+﻿ok   this PC  Microsoft Windows 11 Enterprise 10.0.26200, ARM64
+ok   it installs  VERIQ.Test_18.0.0.0_x64__acycdjkx2334g, 55 s
+ok   its window opens  after 14 s, pythonw "VERIQ"
+ok   it runs out of the package  C:\Program Files\WindowsApps\VERIQ.Test_18.0.0.0_x64__acycdjkx2334g\python\pythonw.exe
+ok   its data lies in the folder of the user  ai webview autopilot.json news.json tiktok.json
+ok   it closes  
+ok   "Start with Windows" is off at first  
+ok   it can be switched on, and Windows knows it  state 2
+ok   it makes a finished clip  h264,1080,1920,26.800000 | aac,26.800000, 139 s with getting the caption tool
+ok   the AI voice reads a text  VOICE True 2.6 seconds
+ok   the program knows that it is in a package  
+ok   started by Windows it opens for the autopilot  
+ok   and it can be switched off again  state 0
+ok   the old switch in the registry was never touched  
+ok   removed: it is gone  
+ok   removed: the clips stay  
