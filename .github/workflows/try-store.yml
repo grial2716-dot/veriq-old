@@ -110,6 +110,11 @@ jobs:
                   for path in core.make_clips(Path(sys.argv[1]), core.OWN, 59, 1, log, look="auto", looks=chosen, rankings=False):
                       clip = Path(path).with_suffix(".mp4"); say("MADE", clip)
                       say("FACTS", run(tool / "ffprobe.exe", "-v", "error", "-show_entries", "stream=codec_name,width,height,duration", "-of", "csv=p=0", clip))
+                      say("IN THE PACKAGE", __import__("voice")._family())
+                      import speak, threading
+                      speak.get_files(lambda have: None, threading.Event())
+                      voice = speak.Reader(speak.folder()); sound = voice.read("Hello everybody, welcome back to the stream.", "af_heart", 1.0)
+                      say("VOICE", speak.ready(), round(len(sound) / 24000, 1), "seconds")
                       for s in (4, 14): run(tool / "ffmpeg.exe", "-v", "error", "-y", "-ss", s, "-i", clip, "-frames:v", "1", "-vf", "scale=480:-1", Path(sys.argv[2]).with_name(f"clip_{s}.png"))
           except BaseException:
               say(traceback.format_exc())
@@ -126,6 +131,7 @@ jobs:
           $clip = [regex]::Match("$said", '(?m)^MADE (.+?)\r?$').Groups[1].Value
           $facts = [regex]::Match("$said", '(?m)^FACTS (.+?)\r?$').Groups[1].Value
           Say 'it makes a finished clip' ([bool]$clip -and "$facts" -match '1080,1920') "$facts, $([int]((Get-Date) - $t).TotalSeconds) s with getting the caption tool"
+          Say 'the AI voice reads a text' ($said -match 'VOICE True [2-5]\.\d seconds') ([regex]::Match("$said", 'VOICE .+').Value); Say 'the program knows that it is in a package' ($said -match "IN THE PACKAGE $family")
           # what Windows does after the next start of the PC
           Invoke-CommandInDesktopPackage -PackageFamilyName $family -AppId VERIQ -Command "$place\VERIQ Autopilot.exe"; $win = Window 60
           Say 'started by Windows it opens for the autopilot' ([bool](Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" | Where-Object { $_.CommandLine -match '--autopilot' })); Start-Sleep 5; Shot 'autopilot'
