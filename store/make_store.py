@@ -5,6 +5,7 @@
 VERIQ_FOLDER holds app, python and tools. LLAMA_FOLDER holds llama-server.exe. Both are only read. In the package some things are different,
 because a package can't write into itself and may not bring new program code later: see CHANGES. Every change must fit exactly once, or it stops.
 identity.json has the three names that Microsoft gives in Partner Center, page "Product identity". The Store signs the package itself."""
+import hashlib
 import json
 import os
 import py_compile
@@ -12,6 +13,7 @@ import re
 import shutil
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -21,6 +23,10 @@ HERE = Path(__file__).resolve().parent
 NET = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319"
 META = Path(os.environ["WINDIR"]) / "System32/WinMetadata"
 REPAIR = "Open the Start menu, click VERIQ with the right mouse button, then App settings, then Repair"
+ESPEAK = ("https://files.pythonhosted.org/packages/9d/ed/a3d872fbad4f3a3f3db0e8c31768ab14e77cd77306de16b8b20b1e1df7ea/espeakng_loader-0.2.4-py3-none-win_amd64.whl",
+          "41f1e08ac9deda2efd1ea9de0b81dab9f5ae3c4b24284f76533d0a7b1dd7abd7",
+          ("espeak-ng.dll", "espeak-ng-data/phontab", "espeak-ng-data/phonindex", "espeak-ng-data/phondata", "espeak-ng-data/intonations", "espeak-ng-data/en_dict",
+           "espeak-ng-data/lang/gmw/en", "espeak-ng-data/lang/gmw/en-US"))
 LEFT_OUT = {"unins000.exe", "unins000.dat", "unins000.msg"}
 
 CHANGES = {
@@ -65,6 +71,7 @@ def _old_starts_with_windows():
 ''', '''goes along. One that starts another copy stays."""
     return  # not in a package
 '''),
+        ('"stripe": "https://dashboard.stripe.com/apikeys"}', '"stripe": "https://dashboard.stripe.com/apikeys", "report_ai": "mailto:HELPMAIL?subject=Bad%20AI%20answer%20in%20VERIQ"}'),
     ],
     # the AI program lies in the package
     "brain.py": [('SERVER = core.DATA / "ai" / "llama" / "llama-server.exe"', 'SERVER = Path(__file__).resolve().parent.parent / "llama" / "llama-server.exe"')],
@@ -76,20 +83,98 @@ def _old_starts_with_windows():
         return "The version from the Microsoft Store works without these files."
         if not found:'''),
         ("Open the newest VERIQ Setup once more, it brings it.", REPAIR + "."),
+        ("Look for a newer version of VERIQ.", "Look for an update of VERIQ in the Microsoft Store."),
     ],
     # newer download tools come with an update from the Store, never by themselves
     "app.pyw": [
         ("        fresh.begin()\n", ""),
+        # the one from the website uses the same clips and settings, so only one of the two can be open
+        ('def main():\n', '''def old_copy():
+    """Is the VERIQ from the website still on this PC too?"""
+    import winreg
+    try:
+        winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{6C0E5B0A-93C4-4C57-9A43-5B1D7E2F8A16}_is1").Close()
+        return True
+    except OSError:
+        return False
+
+
+def main():
+'''),
+        ("            one.call()\n", '''            if old_copy():
+                message("The older VERIQ from the website is still on this PC too, and only one of the two can be open.\\n\\nTo keep the one from the Microsoft Store: close VERIQ, open the Start menu, "
+                        "type appwiz.cpl, press Enter, click VERIQ and press Uninstall. Your clips, settings and logins stay.")
+            one.call()
+'''),
         ("Open VERIQ Setup once more, it puts everything back. If it happens again, your virus scanner may be taking \"", REPAIR + ". If it happens again, your virus scanner may be taking \""),
         ("did not start. Open VERIQ Setup once more, it puts everything back. Your clips", "did not start. " + REPAIR + ". Your clips"),
     ],
     "core.py": [
         ("Close VERIQ and open VERIQ Setup once more: \"\n                          \"it puts the part back, and your clips stay.", "Close VERIQ. " + REPAIR + ". \"\n                          \"Your clips stay."),
+        ('Add pythonw.exe, python.exe and ffmpeg.exe from the folder "', 'Press Add an allowed app, then Recently blocked apps, and pick pythonw.exe, python.exe and ffmpeg.exe there. "'),
+        ('f"{Path(sys.executable).parent} and start VERIQ again.', 'f"Then start VERIQ again. After an update of VERIQ you may have to do this once more.'),
         ("VERIQ looks for a newer download tool by itself, so try again in an hour, or tomorrow.", "Look for an update of VERIQ in the Microsoft Store, or try again tomorrow."),
     ],
     # a package has its own button in the taskbar
     "window.py": [('        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("StreamClipper.App")   # own button and icon in the taskbar\n', "")],
+    # only the download tools in the package count, not newer ones that a VERIQ from the website has fetched
+    "secure.py": [("""    import json
+    place =""", """    return ""  # not in a package
+    import json
+    place =""")],
+    # the part that turns words into sounds is program code, so it lies in the package. Only the voice itself is fetched
+    "speak.py": [
+        ('def folder():\n', 'ESPEAK = Path(__file__).resolve().parent.parent / "espeak"\n\n\ndef folder():\n'),
+        ("""    "espeak.zip": ("https://files.pythonhosted.org/packages/9d/ed/a3d872fbad4f3a3f3db0e8c31768ab14e77cd77306de16b8b20b1e1df7ea/"
+                   "espeakng_loader-0.2.4-py3-none-win_amd64.whl", 9437292, "41f1e08ac9deda2efd1ea9de0b81dab9f5ae3c4b24284f76533d0a7b1dd7abd7"),
+""", ""),
+        ('        _size(place / "espeak" / name) == size for name, (size, _) in PARTS.items())\n\n\ndef mend', '        _size(ESPEAK / name) == size for name, (size, _) in PARTS.items())\n\n\ndef mend'),
+        ("""    wrong += [path for path, (size, crc) in ((place / "espeak" / name, about) for name, about in PARTS.items()) if _size(path) == size and zlib.crc32(path.read_bytes()) != crc]
+""", ""),
+        ('    unpacked = all(_size(place / "espeak" / name) == size for name, (size, _) in PARTS.items())\n', '    unpacked = True\n'),
+        ('ctypes.CDLL(str(self.place / "espeak" / "espeak-ng.dll"))', 'ctypes.CDLL(str(ESPEAK / "espeak-ng.dll"))'),
+        ('os.chdir(self.place / "espeak")', 'os.chdir(ESPEAK)'),
+    ],
+    # Windows has a microphone switch of its own for each program from the Store
+    "voice.py": [
+        ('def forbidden():\n', """def _family():
+    size, name = wintypes.UINT(256), ctypes.create_unicode_buffer(256)
+    return "NonPackaged" if ctypes.windll.kernel32.GetCurrentPackageFamilyName(ctypes.byref(size), name) else name.value
+
+
+def forbidden():
+"""),
+        ('top + r"\\NonPackaged"', 'top + "\\\\" + _family()'),
+        (r'switch on \"Microphone access\" and \"Let desktop apps access your microphone\".', r'switch on \"Microphone access\", \"Let apps access your microphone\" and VERIQ in the list below them.'),
+    ],
+    "news.py": [("The caption tool, the AI and the files for your graphics card come with one button.", "The caption tool and the AI come with one button.")],
+    # the card on the Dashboard hides itself when one of its parts can't be had
+    "page/more/first.js": [
+        ("const two = ['speech', 'helper'].map(thing)", "const two = [thing('helper')]"),
+        ("With one more part, the AI helper, the best moments are picked by an AI that reads all that is said.", "With one more part, the AI helper, an AI on this PC writes the text on your clips and helps the autopilot choose."),
+    ],
+    # the Store wants a way to report what an AI has written
+    "page/app.js": [("""        toast('The answer is copied.');
+      }) : null, ui.notes""", """        toast('The answer is copied.');
+      }) : null, message.content ? quietButton('Report', () => {
+        backend.copyText(message.content);
+        run('open_page', {name: 'report_ai'});
+        toast('The answer is copied. Paste it into a mail to HELPMAIL.');
+      }) : null, ui.notes""")],
     "HELP.md": [
+        ("(the caption tool, the AI, files for the graphics card), to look once a day at pypi.org for newer download tools, to post", "(the caption tool, the AI, the AI voice), to post"),
+        ("switch on **Microphone access** and **Let desktop apps access your microphone**.", "switch on **Microphone access**, **Let apps access your microphone** and **VERIQ** in the list below them."),
+        ("Get VERIQ there from veriqclipz.pages.dev and log in", "Get VERIQ there from the Microsoft Store and log in"),
+        ("(about 105 MB)", "(about 95 MB)"),
+        ("## My VERIQ account: log in, log out, username, password, tokens\n", """## Remove VERIQ from this PC
+<!-- also: uninstall, delete the app, get rid of, take off, free space, give the pc away, sell the pc -->
+- Open the Start menu, click VERIQ with the right mouse button, then **Uninstall**.
+- Your clips stay in the folder Clips in your Videos. Your settings, logins and the extra parts (up to 5 GB) stay in the folder `.clipper` in your user folder.
+- Don't want them any more? Open the Start menu, type %userprofile%, press Enter and delete the folder `.clipper`.
+- Giving this PC away? First open VERIQ and unlink YouTube and TikTok, then do all of the above.
+
+## My VERIQ account: log in, log out, username, password, tokens
+"""),
         ("- **Files for the graphics card**, about 550 MB:", "- **Files for the graphics card**, about 550 MB, not in the version from the Microsoft Store:"),
         ("Then open VERIQ Setup once more, it puts the part back.", REPAIR + "."),
     ],
@@ -139,8 +224,9 @@ def stop(text):
     raise SystemExit(f"NOT BUILT: {text}")
 
 
-def change(text, name):
+def change(text, name, mail):
     for old, new in CHANGES[name]:
+        new = new.replace("HELPMAIL", mail)
         if text.count(old) != 1:
             stop(f"{name}: this is there {text.count(old)} times instead of once: {old[:90]!r}")
         text = text.replace(old, new)
@@ -205,16 +291,34 @@ def main():
         shutil.rmtree(box)
     box.mkdir(parents=True)
 
+    left = set(CHANGES)
     for part in ("app", "python", "tools"):
         for file in (veriq / part).rglob("*"):
             inside = file.relative_to(veriq)
             if file.is_file() and file.name not in LEFT_OUT and not (part == "app" and "__pycache__" in inside.parts):
-                if inside.parent == Path("app") and file.name in CHANGES:
-                    (box / "app").mkdir(exist_ok=True)
-                    (box / inside).write_text(change(file.read_text(encoding="utf-8"), file.name), encoding="utf-8", newline="\n")
+                name = inside.relative_to("app").as_posix() if part == "app" else ""
+                if name in CHANGES:
+                    left.discard(name)
+                    (box / inside).parent.mkdir(parents=True, exist_ok=True)
+                    (box / inside).write_text(change(file.read_text(encoding="utf-8"), name, who["mail"]), encoding="utf-8", newline="\n")
                 else:
                     lay(file, box / inside)
-    lay(veriq / "Free parts.txt", box / "Free parts.txt")
+    if left:
+        stop(f"these files are not there any more: {left}")
+    free = (veriq / "Free parts.txt").read_text(encoding="utf-8-sig")
+    if free.count("(VERIQ gets it with the voice)") != 1:
+        stop("Free parts.txt has other words for espeak-ng")
+    (box / "Free parts.txt").write_text(free.replace("(VERIQ gets it with the voice)", "(it comes with this program, its licence is the GPL 3 in the folder tools)"), encoding="utf-8")
+    voice = HERE / "espeak.zip" if (HERE / "espeak.zip").exists() else HERE.parent / "espeak/espeak.zip"
+    if not voice.exists() or hashlib.sha256(voice.read_bytes()).hexdigest() != ESPEAK[1]:
+        voice = work / "espeak.zip"
+        run("curl.exe", "-4", "-s", "-f", "-L", "--retry", "5", "--retry-all-errors", "-o", voice, ESPEAK[0])
+        if hashlib.sha256(voice.read_bytes()).hexdigest() != ESPEAK[1]:
+            stop("the part of the AI voice did not arrive whole")
+    with zipfile.ZipFile(voice) as packed:
+        for name in ESPEAK[2]:
+            (box / "espeak" / name).parent.mkdir(parents=True, exist_ok=True)
+            (box / "espeak" / name).write_bytes(packed.read("espeakng_loader/" + name))
     for file in llama.rglob("*"):
         if file.is_file():
             lay(file, box / "llama" / file.relative_to(llama))
